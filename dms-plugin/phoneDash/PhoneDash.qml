@@ -642,6 +642,16 @@ PluginComponent {
                         value: root.options ? root.options.slideshow : 20
                         onSliderDragFinished: finalValue => root.run(["option", "slideshow", String(finalValue)])
                     }
+                    SectionTitle { text: "Max brightness with the PC off (0 = schedule; low helps a weak USB port charge)" }
+                    DSlider {
+                        width: parent.width
+                        minimum: 0
+                        maximum: 100
+                        step: 5
+                        unit: "%"
+                        value: root.options ? root.options.pc_off_brightness : 0
+                        onSliderDragFinished: finalValue => root.run(["option", "pc_off_brightness", String(finalValue)])
+                    }
                     SectionTitle { text: "When the PC is locked" }
                     DButtonGroup {
                         arrowKeysSelect: false

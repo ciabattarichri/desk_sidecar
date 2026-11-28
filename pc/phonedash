@@ -13,7 +13,8 @@
   phonedash set-schedule JSON   save the schedule (used by the DMS plugin)
   phonedash animation [off|30s|always]  get/set the player wave/cover animation
   phonedash notes / set-notes JSON      post-it notes (list of strings)
-  phonedash option NAME [VALUE]         lyrics on|off, light on|off, on_lock frame|off|none, slideshow SECONDS, language it|en
+  phonedash option NAME [VALUE]         lyrics on|off, light on|off, on_lock frame|off|none, slideshow SECONDS, language it|en,
+                                        pc_off_brightness 0-100 (max brightness with the PC off, 0 = schedule)
   phonedash layout / set-layout JSON    {"tabs":[...], "show_billable":bool, "show_notes":bool}
   phonedash mirror full|tab|off|toggle [OUTPUT]  "Screen" tab: a PC monitor (niri output) on the phone, full screen or in the tab
 Config: ~/.config/phone-dash/config.toml
@@ -46,6 +47,7 @@ off = []                  # black screen (tap = on for 30 s), e.g. ["01:00-06:30
 pc_offline_after = 90     # seconds without heartbeat => PC considered off => photo frame
 on_lock = "frame"         # PC locked: "frame" (photo frame), "off" (black screen), "none"
 light_sensor = true       # scale brightness with the phone's light sensor
+pc_off_brightness = 0     # max brightness % while the PC is off (0 = schedule); helps charging from a weak USB port
 
 [slideshow]
 folders = ["~/Pictures/my_wallpapers"]
@@ -104,6 +106,7 @@ def write_conf(c):
         f"pc_offline_after = {int(s.get('pc_offline_after', 90))}     # seconds without heartbeat => PC considered off",
         f"on_lock = {q(s.get('on_lock', 'frame'))}         # PC locked: \"frame\", \"off\", \"none\"",
         f"light_sensor = {'true' if s.get('light_sensor', True) else 'false'}       # scale brightness with the light sensor",
+        f"pc_off_brightness = {int(s.get('pc_off_brightness', 0))}     # max brightness % while the PC is off (0 = schedule)",
         "",
         "[slideshow]",
         f"folders = {q(sl.get('folders', ['~/Pictures/my_wallpapers']))}",
@@ -204,6 +207,7 @@ def state_payload(c):
         "lyrics": bool(c.get("player", {}).get("lyrics", True)),
         "light_sensor": bool(s.get("light_sensor", True)),
         "on_lock": s.get("on_lock", "frame"),
+        "pc_off_brightness": int(s.get("pc_off_brightness", 0)),
         "language": c.get("language", "it"),
         "tabs": c.get("layout", {}).get("tabs", list(ALL_TABS)),
         "show_billable": bool(c.get("layout", {}).get("show_billable", True)),
@@ -767,11 +771,13 @@ def main(argv):
         print(json.dumps({"lyrics": pl.get("lyrics", True), "light": sc.get("light_sensor", True),
                           "on_lock": sc.get("on_lock", "frame"),
                           "slideshow": int(c.get("slideshow", {}).get("seconds", 20)),
+                          "pc_off_brightness": int(sc.get("pc_off_brightness", 0)),
                           "language": c.get("language", "it")}))
     elif cmd == "option" and args:
         name, value = args[0], (args[1] if len(args) > 1 else None)
         where = {"lyrics": ("player", "lyrics"), "light": ("screen", "light_sensor"), "on_lock": ("screen", "on_lock"),
-                 "slideshow": ("slideshow", "seconds"), "language": (None, "language")}
+                 "slideshow": ("slideshow", "seconds"), "language": (None, "language"),
+                 "pc_off_brightness": ("screen", "pc_off_brightness")}
         if name not in where:
             sys.exit("Options: " + ", ".join(where))
         sec, key = where[name]
@@ -785,7 +791,11 @@ def main(argv):
             print(c.get("language", "it"))
             return
         if value is not None:
-            if name == "slideshow":
+            if name == "pc_off_brightness":
+                if not value.isdigit() or not 0 <= int(value) <= 100:
+                    sys.exit("pc_off_brightness: 0-100 (0 = follow the schedule)")
+                c.setdefault(sec, {})[key] = int(value)
+            elif name == "slideshow":
                 if not value.isdigit() or not 3 <= int(value) <= 3600:
                     sys.exit("slideshow: seconds between 3 and 3600")
                 c.setdefault(sec, {})[key] = int(value)
@@ -797,7 +807,7 @@ def main(argv):
                 c.setdefault(sec, {})[key] = value in ("on", "true", "1", "yes")
             write_conf(c)
             push(c)
-        v = c.get(sec, {}).get(key, {"on_lock": "frame", "slideshow": 20}.get(name, True))
+        v = c.get(sec, {}).get(key, {"on_lock": "frame", "slideshow": 20, "pc_off_brightness": 0}.get(name, True))
         print(v if isinstance(v, (str, int)) and not isinstance(v, bool) else ("on" if v else "off"))
     elif cmd == "animation":
         if args:

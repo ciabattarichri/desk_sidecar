@@ -36,6 +36,9 @@ data class RemoteConfig(
     val screenOff: List<Pair<Int, Int>> = emptyList(),
     val slideshowSeconds: Int = 20,
     val pcOfflineAfterSec: Int = 90,
+    /** Brightness cap (%) while the PC is off (no heartbeat); 0 = follow the schedule. A weak USB port
+     *  (5 V standby) may not keep up with a bright screen. */
+    val pcOffBrightness: Int = 0,
     /** Billable Hours Google Sheets backup web app (doGet) and its secret word. */
     val billableUrl: String = "",
     val billableToken: String = "",
@@ -84,6 +87,7 @@ data class RemoteConfig(
                 screenOff = ranges("screen_off", d.screenOff),
                 slideshowSeconds = j.optInt("slideshow_seconds", d.slideshowSeconds).coerceAtLeast(3),
                 pcOfflineAfterSec = j.optInt("pc_offline_after", d.pcOfflineAfterSec).coerceAtLeast(30),
+                pcOffBrightness = j.optInt("pc_off_brightness", 0).coerceIn(0, 100),
                 billableUrl = j.optString("billable_url", ""),
                 billableToken = j.optString("billable_token", ""),
                 playerAnimation = j.optString("player_animation", "30s"),
@@ -177,6 +181,15 @@ object Remote {
     fun pcGoodbye() {
         pcSaidGoodbye = true
         lastHeartbeat.value = SystemClock.elapsedRealtime() // emit so the UI recomposes
+    }
+
+    /** The PC is really off (goodbye or no heartbeat), not just locked. */
+    fun pcOff(): Boolean {
+        if (pcSaidGoodbye) return true
+        val limit = config.value.pcOfflineAfterSec * 1000L
+        val now = SystemClock.elapsedRealtime()
+        val hb = lastHeartbeat.value
+        return if (hb == 0L) now - startedAt >= limit else now - hb >= limit
     }
 
     /** null while unknown (just started), then whether the PC has been heard from recently. */

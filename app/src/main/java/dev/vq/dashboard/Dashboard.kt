@@ -121,7 +121,10 @@ fun Dashboard(
 
     LaunchedEffect(minuteKey) { Remote.expireOverrides(minuteKey) }
     val ambient by Ambient.factor.collectAsState()
-    val brightness = (Remote.brightness(minuteKey) * (if (config.lightSensor) ambient else 1f)).toInt().coerceIn(1, 100)
+    val pcOff by remember { derivedStateOf { tick; heartbeat; Remote.pcOff() } }
+    val scheduled = (Remote.brightness(minuteKey) * (if (config.lightSensor) ambient else 1f)).toInt().coerceIn(1, 100)
+    // PC off: optional cap, so a weak USB port can still charge the phone.
+    val brightness = if (pcOff && config.pcOffBrightness > 0) minOf(scheduled, config.pcOffBrightness) else scheduled
     LaunchedEffect(brightness, off, config, brightnessOverride, screenOverride) {
         setBrightness(if (off) 0.01f else brightness / 100f)
     }

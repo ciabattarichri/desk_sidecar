@@ -30,7 +30,7 @@ Built for a Samsung Galaxy A53 5G on stock One UI (debloated) and a Fedora PC wi
 * **Live theme** — the PC's matugen palette is pushed to the phone; Google Sans Flex + Material
   Symbols Rounded, black AMOLED background.
 * **Power-aware** — brightness schedule × ambient light, night clock, black "screen off" ranges,
-  near-zero CPU when idle.
+  optional brightness cap while the PC is off (helps a weak USB port keep up), near-zero CPU when idle.
 * **Controlled from the PC** — `phonedash` CLI and a DMS bar plugin (brightness, screen,
   slideshow, post-its, options, IT/EN language).
 * **Companion launcher** — [sidecar_launcher](https://github.com/ciabattarichri/sidecar_launcher), a

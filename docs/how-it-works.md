@@ -151,6 +151,12 @@ CBR, keyframe every 2 s, at most `fps` frames in) → stdout. Touches go to a ui
 device; niri binds it to the output with `input { touch { map-to-output "OUTPUT" } }`. Settings in
 `[mirror]` of `config.toml` (output, port, bitrate, fps).
 
+**As a third monitor.** niri has no virtual outputs yet, so the mirrored output is an HDMI dummy plug
+(here on a DVI-D port through a passive adapter). The NVIDIA driver only accepts modes listed in the
+plug's EDID, all 16:9: the plug's EEPROM was writable over DDC (`/dev/i2c-N`, address 0x50), so its
+first detailed timing was rewritten to 2400×1080@60 (CVT-RB, 170.75 MHz) — the phone's exact size, a
+full-screen picture with no bands. Back up the original EDID before writing.
+
 ## External services
 
 | Service | Used for | Notes |
