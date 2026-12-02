@@ -143,6 +143,8 @@ object Sym {
     const val SNOWY = ''
     const val THUNDERSTORM = ''
     const val WATER_DROP = ''
+    const val CHEVRON_LEFT = '\ue5cb'
+    const val CHEVRON_RIGHT = '\ue5cc'
     const val UMBRELLA = ''
     const val MUSIC_NOTE = ''
     const val PLAY = ''

@@ -27,6 +27,8 @@ object Billable {
         val activeProj: Int?,
         val activeStart: Long?,
         val currency: String,
+        /** Billing period start day (Billable Hours 0.8 setting, 1..28; 1 = calendar month). */
+        val periodDay: Int = 1,
     )
 
     data class Totals(
@@ -37,7 +39,20 @@ object Billable {
         val running: String?,
         val hasRates: Boolean,
         val currency: String,
-    )
+        /** First day of the current billing period ("month" total) and its start day setting. */
+        val periodStart: LocalDate = LocalDate.now().withDayOfMonth(1),
+        val periodDay: Int = 1,
+    ) {
+        /** "Month", or "Period" when the period doesn't start on the 1st (like the watch). */
+        val periodLabel get() = if (periodDay == 1) tr("Mese", "Month") else tr("Periodo", "Period")
+
+        /** "15 nov – 14 dic" for a custom period, empty for a calendar month. */
+        val periodRange: String get() {
+            if (periodDay == 1) return ""
+            val f = java.time.format.DateTimeFormatter.ofPattern("d MMM", I18n.locale)
+            return "${periodStart.format(f)} – ${periodStart.plusMonths(1).minusDays(1).format(f)}".replace(".", "")
+        }
+    }
 
     val snapshot = MutableStateFlow<Snapshot?>(null)
 
@@ -81,6 +96,8 @@ object Billable {
                 activeProj = active?.optInt("proj")?.takeIf { it > 0 },
                 activeStart = active?.optLong("start")?.takeIf { it > 0 },
                 currency = d.optJSONObject("settings")?.optString("currency")?.takeIf { it.isNotBlank() } ?: "€",
+                // Missing (older backups) = 1, i.e. the calendar month.
+                periodDay = (d.optJSONObject("settings")?.optInt("periodDay", 1) ?: 1).coerceIn(1, 28),
             )
         } catch (_: Exception) {
             // keep the last good snapshot
@@ -93,7 +110,10 @@ object Billable {
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
         val day0 = today.atStartOfDay(zone).toEpochSecond()
-        val month0 = today.withDayOfMonth(1).atStartOfDay(zone).toEpochSecond()
+        // The "month" starts on the period day, like the watch: on or after it this month, else last month.
+        val pd = s.periodDay.coerceIn(1, 28)
+        val periodStart = if (today.dayOfMonth >= pd) today.withDayOfMonth(pd) else today.minusMonths(1).withDayOfMonth(pd)
+        val month0 = periodStart.atStartOfDay(zone).toEpochSecond()
         var ts = 0L
         var tc = 0.0
         var ms = 0L
@@ -112,6 +132,8 @@ object Billable {
             running = s.activeProj?.let { s.names[it] },
             hasRates = s.rates.values.any { it > 0 },
             currency = s.currency,
+            periodStart = periodStart,
+            periodDay = pd,
         )
     }
 

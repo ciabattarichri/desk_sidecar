@@ -325,12 +325,14 @@ private fun BillableCard(t: Billable.Totals, compact: Boolean, modifier: Modifie
         verticalArrangement = if (compact) Arrangement.spacedBy(2.dp) else Arrangement.SpaceEvenly,
     ) {
         @Composable
-        fun block(label: String, icon: Char, filled: Boolean, sec: Long, amount: Double) {
+        fun block(label: String, icon: Char, filled: Boolean, sec: Long, amount: Double, sub: String = "") {
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     MIcon(icon, 16.dp, p.primary, filled = filled)
                     Text(label, style = textStyle(13, fg, 600))
                 }
+                // Custom billing period: its dates under the label ("15 nov – 14 dic").
+                if (sub.isNotEmpty()) Text(sub, style = textStyle(11, fg.copy(alpha = 0.75f), 500), maxLines = 1, softWrap = false)
                 // Always one line: the text shrinks to fit the card (e.g. "128:45" or a 4-digit amount),
                 // otherwise it wraps and the taller card squeezes the date/weather column.
                 val max = if (compact) 24 else 30
@@ -349,7 +351,7 @@ private fun BillableCard(t: Billable.Totals, compact: Boolean, modifier: Modifie
         }
         block(if (t.running != null) tr("In corso", "Running") else tr("Oggi", "Today"), Sym.TIMER, t.running != null, t.todaySec, t.todayAmount)
         Box(Modifier.fillMaxWidth().height(1.dp).background(fg.copy(alpha = 0.15f)))
-        block(tr("Mese", "Month"), Sym.WORK, false, t.monthSec, t.monthAmount)
+        block(t.periodLabel, Sym.WORK, false, t.monthSec, t.monthAmount, sub = t.periodRange)
     }
 }
 

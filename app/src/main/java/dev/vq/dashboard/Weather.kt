@@ -23,7 +23,7 @@ data class Weather(
     val code: Int,
     val isDay: Boolean,
     val days: List<DayForecast>,
-    /** Today 00:00–23:00. */
+    /** Hourly, today 00:00 onwards for up to 5 days (index / 24 = day). */
     val hours: List<HourForecast> = emptyList(),
 )
 
@@ -37,7 +37,7 @@ object WeatherRepo {
                 "&current=temperature_2m,weather_code,is_day" +
                 "&hourly=temperature_2m,weather_code,precipitation_probability,is_day,relative_humidity_2m" +
                 "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max" +
-                "&timezone=auto&forecast_days=4"
+                "&timezone=auto&forecast_days=5"
             val json = JSONObject(httpGet(url))
             val current = json.getJSONObject("current")
             val daily = json.getJSONObject("daily")
@@ -54,12 +54,13 @@ object WeatherRepo {
             }
             val hourly = json.optJSONObject("hourly")
             val hours = hourly?.let { h ->
-                val n = minOf(24, h.getJSONArray("time").length())
+                // Five days of hours (today + 4), for the weather tab's day arrows.
+                val n = minOf(5 * 24, h.getJSONArray("time").length())
                 val rp = h.optJSONArray("precipitation_probability")
                 val hum = h.optJSONArray("relative_humidity_2m")
                 (0 until n).map { i ->
                     HourForecast(
-                        hour = i,
+                        hour = i % 24,
                         temp = h.getJSONArray("temperature_2m").getDouble(i),
                         code = h.getJSONArray("weather_code").getInt(i),
                         isDay = h.getJSONArray("is_day").optInt(i, 1) == 1,
