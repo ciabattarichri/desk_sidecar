@@ -55,6 +55,37 @@ class NowPlayingSource(private val context: Context) {
     private var started = false
     private val labels = mutableMapOf<String, String>()
 
+    // Samsung kills Spotify in the background now and then (even with battery optimisation off): its session
+    // vanishes and the player with it. While the dashboard runs we stay connected to Spotify's media browser
+    // service: connecting starts Spotify if it was killed, and a bound process has the dashboard's priority,
+    // so it isn't killed again. Retried every few minutes if Spotify refuses or drops the connection.
+    private var browser: android.media.browse.MediaBrowser? = null
+    private var browserUp = false
+    private val keepAlive = object : Runnable {
+        override fun run() {
+            if (!started) return
+            if (!browserUp) connectSpotify()
+            handler.postDelayed(this, KEEP_ALIVE_MS)
+        }
+    }
+
+    private fun connectSpotify() {
+        val service = runCatching {
+            context.packageManager.queryIntentServices(
+                android.content.Intent("android.media.browse.MediaBrowserService").setPackage(SPOTIFY), 0,
+            ).firstOrNull()?.serviceInfo
+        }.getOrNull() ?: return // Spotify not installed
+        runCatching { browser?.disconnect() }
+        val b = android.media.browse.MediaBrowser(context, ComponentName(service.packageName, service.name),
+            object : android.media.browse.MediaBrowser.ConnectionCallback() {
+                override fun onConnected() { browserUp = true; android.util.Log.i(TAG, "Spotify kept alive") }
+                override fun onConnectionSuspended() { browserUp = false; android.util.Log.i(TAG, "Spotify connection lost") }
+                override fun onConnectionFailed() { browserUp = false; android.util.Log.i(TAG, "Spotify refused the connection (process started anyway)") }
+            }, null)
+        browser = b
+        runCatching { b.connect() }.onFailure { android.util.Log.w(TAG, "connect: $it") }
+    }
+
     private val callback = object : MediaController.Callback() {
         override fun onPlaybackStateChanged(state: PlaybackState?) = refresh()
         override fun onMetadataChanged(metadata: MediaMetadata?) = refresh()
@@ -74,6 +105,8 @@ class NowPlayingSource(private val context: Context) {
             msm.addOnActiveSessionsChangedListener(sessionsListener, listenerComponent, handler)
             bind(msm.getActiveSessions(listenerComponent))
             started = true
+            handler.removeCallbacks(keepAlive)
+            handler.post(keepAlive)
         } catch (_: SecurityException) {
             // Access revoked between check and call.
         }
@@ -85,6 +118,9 @@ class NowPlayingSource(private val context: Context) {
         controllers.forEach { it.unregisterCallback(callback) }
         controllers = emptyList()
         started = false
+        handler.removeCallbacks(keepAlive)
+        runCatching { browser?.disconnect() }
+        browser = null; browserUp = false
     }
 
     fun togglePlayPause() {
@@ -147,3 +183,7 @@ class NowPlayingSource(private val context: Context) {
         )
     }
 }
+
+private const val SPOTIFY = "com.spotify.music"
+private const val KEEP_ALIVE_MS = 3 * 60_000L
+private const val TAG = "DeskNowPlaying"
