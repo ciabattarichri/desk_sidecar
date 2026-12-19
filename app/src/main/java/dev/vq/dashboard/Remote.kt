@@ -56,6 +56,8 @@ data class RemoteConfig(
     val showNotes: Boolean = true,
     /** "it" or "en". */
     val language: String = "it",
+    /** PC's Tailscale address for the PC screen without the USB cable ("" = USB only). */
+    val mirrorHost: String = "",
 ) {
     private val sorted = brightness.sortedBy { it.first }
 
@@ -99,6 +101,7 @@ data class RemoteConfig(
                 showBillable = j.optBoolean("show_billable", true),
                 showNotes = j.optBoolean("show_notes", true),
                 language = j.optString("language", "it").takeIf { it == "en" } ?: "it",
+                mirrorHost = j.optString("mirror_host", ""),
             )
         }
     }

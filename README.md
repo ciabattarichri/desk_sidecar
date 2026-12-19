@@ -21,7 +21,7 @@ Built for a Samsung Galaxy A53 5G on stock One UI (debloated) and a Fedora PC wi
   (3-hour table: temperature, rain, humidity), PC (CPU, RAM, temperatures). Reorder and hide them
   from the bar plugin.
 * **PC screen** — an optional "Screen" tab shows one PC monitor (a niri output, e.g. a dummy plug
-  used as a third monitor) over the USB cable: hardware H.264 (NVENC) to hardware decoding, touches
+  used as a third monitor) over the USB cable, or over Tailscale when the cable is out: hardware H.264 (NVENC) to hardware decoding, touches
   sent back as a virtual touchscreen that never moves the mouse; full screen from the tab, the bar
   plugin or `phonedash mirror toggle`.
 * **Photo frame** — when the PC is off or locked (or on demand): full-screen Ken Burns slideshow

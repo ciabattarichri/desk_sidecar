@@ -134,10 +134,14 @@ Overrides (brightness, screen) last until the schedule slot they override change
 
 ### PC screen ("Screen" tab)
 
-A separate TCP connection on **127.0.0.1:8767** of the PC, reached by the phone through
-`adb reverse tcp:8767 tcp:8767` (kept up by `phonedash run` on every USB-connected phone): it works
-without Wi-Fi and nothing listens on the network. The phone opens it only while the Screen tab or the
-full-screen view is visible, and starts with a JSON line `{"token": "…"}` (its API token).
+A separate TCP connection on port **8767** of the PC. Over USB the phone reaches 127.0.0.1:8767
+through `adb reverse tcp:8767 tcp:8767` (kept up by `phonedash run` on every USB-connected phone), with
+no Wi-Fi involved. Without the cable (`[mirror] wireless = true`, the default) it falls back to the PC's
+**Tailscale** address, which `phonedash` sends in the config (`mirror_host`); connections reaching the
+PC on any other address (LAN) are dropped. USB is preferred: while streaming over Tailscale the phone
+tries USB every 4 s and switches as soon as the cable is back (the PC keeps one session, the newest).
+The phone opens the connection only while the Screen tab or the full-screen view is visible, and starts
+with a JSON line `{"token": "…"}` (its API token).
 
 * PC → phone: frames of 1-byte type + 4-byte big-endian length + payload — `1` = `{"w","h"}` JSON,
   `2` = one H.264 access unit (Annex-B, SPS/PPS before each keyframe).
@@ -149,7 +153,8 @@ Per connection `phonedash` runs `phonedash _mirror-stream OUTPUT BITRATE FPS`: n
 GStreamer `glupload ! glcolorconvert ! gldownload` (DMA-BUF import) → `nvh264enc` (low latency,
 CBR, keyframe every 2 s, at most `fps` frames in) → stdout. Touches go to a uinput multitouch
 device; niri binds it to the output with `input { touch { map-to-output "OUTPUT" } }`. Settings in
-`[mirror]` of `config.toml` (output, port, bitrate, fps).
+`[mirror]` of `config.toml` (output, port, bitrate, fps; `wireless`, `wireless_bitrate`,
+`wireless_fps` for the Tailscale path — Wi-Fi adds some latency, lower the bitrate if it stutters).
 
 **As a third monitor.** niri has no virtual outputs yet, so the mirrored output is an HDMI dummy plug
 (here on a DVI-D port through a passive adapter). The NVIDIA driver only accepts modes listed in the
@@ -208,5 +213,6 @@ with music playing after these changes.
 * `config.toml` contains the Billable web-app secret: keep it 0600 and out of git (it lives in
   `~/.config`, not in this repository).
 * PC notifications and stats travel to the phone and are kept in memory only.
-* The PC screen stream binds to 127.0.0.1 only (reached through `adb reverse`, i.e. the USB cable)
-  and needs the same token; touches can only reach the mirrored output.
+* The PC screen stream accepts 127.0.0.1 (`adb reverse`, i.e. the USB cable) and, with
+  `[mirror] wireless`, the PC's Tailscale address only (encrypted by Tailscale; LAN connections are
+  dropped); it needs the same token, and touches can only reach the mirrored output.

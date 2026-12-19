@@ -125,12 +125,15 @@ def write_conf(c):
         "[notes]",
         f"items = {q(c.get('notes', {}).get('items', []))}",
         "",
-        "# \"Screen\" tab: one niri output streamed to the phone over USB (adb), touches go back as a touchscreen",
+        "# \"Screen\" tab: one niri output streamed to the phone over USB (adb) or Tailscale, touches go back as a touchscreen",
         "[mirror]",
         f"output = {q(c.get('mirror', {}).get('output', 'DP-1'))}        # niri output name (niri msg outputs), e.g. a dummy plug",
         f"port = {int(c.get('mirror', {}).get('port', 8767))}",
         f"bitrate = {int(c.get('mirror', {}).get('bitrate', 8000))}         # kbit/s (H.264, NVENC)",
         f"fps = {int(c.get('mirror', {}).get('fps', 30))}",
+        f"wireless = {'true' if c.get('mirror', {}).get('wireless', True) else 'false'}            # no USB cable: stream over Tailscale (USB preferred when connected)",
+        f"wireless_bitrate = {int(c.get('mirror', {}).get('wireless_bitrate', 5000))}",
+        f"wireless_fps = {int(c.get('mirror', {}).get('wireless_fps', 30))}",
         "",
         "[layout]",
         f"tabs = {q(c.get('layout', {}).get('tabs', ALL_TABS))}   # order; remove an entry to hide that tab",
@@ -212,6 +215,8 @@ def state_payload(c):
         "tabs": c.get("layout", {}).get("tabs", list(ALL_TABS)),
         "show_billable": bool(c.get("layout", {}).get("show_billable", True)),
         "show_notes": bool(c.get("layout", {}).get("show_notes", True)),
+        # PC screen without the USB cable: the PC's Tailscale address ("" = USB only).
+        "mirror_host": tailscale_ip() if mirror_wireless(c)[0] else "",
     }}
     payload["notifications"] = recent_notifications()
     payload["notes"] = [str(n)[:200] for n in c.get("notes", {}).get("items", [])][:6]
@@ -429,13 +434,35 @@ def pair_launcher():
 # ---- Mirror: one niri output on the phone ("display" tab) -------------------------------------------
 # niri implements the org.gnome.Mutter.ScreenCast D-Bus API: RecordMonitor(output) gives a PipeWire stream,
 # GStreamer imports its DMA-BUFs through GL and encodes H.264 with NVENC. The phone connects through
-# `adb reverse` (USB: no Wi-Fi needed, nothing listens on the network) and authenticates with its API token.
+# `adb reverse` (USB) or, without the cable, to the PC's Tailscale address (`[mirror] wireless`); either way
+# it authenticates with its API token. Connections from any other address (LAN, internet) are dropped.
 # Frames to the phone: 1-byte type + 4-byte big-endian length + payload (1 = JSON size, 2 = H.264 access unit).
 # From the phone: JSON lines (touches with normalised coordinates, keyframe requests).
 
 def mirror_conf(c):
     m = c.get("mirror", {})
     return str(m.get("output", "DP-1")), int(m.get("port", 8767)), int(m.get("bitrate", 8000)), int(m.get("fps", 30))
+
+
+def mirror_wireless(c):
+    """(enabled, bitrate, fps) of the stream over Tailscale (no USB cable)."""
+    m = c.get("mirror", {})
+    return bool(m.get("wireless", True)), int(m.get("wireless_bitrate", 5000)), int(m.get("wireless_fps", 30))
+
+
+_ts_ip = [None, 0.0]
+
+
+def tailscale_ip():
+    """The PC's Tailscale IPv4 ("" if Tailscale is down), cached for a minute."""
+    if time.time() - _ts_ip[1] > 60:
+        try:
+            out = subprocess.run(["tailscale", "ip", "-4"], capture_output=True, text=True, timeout=5).stdout.split()
+            _ts_ip[0] = out[0] if out else ""
+        except (OSError, subprocess.SubprocessError):
+            _ts_ip[0] = ""
+        _ts_ip[1] = time.time()
+    return _ts_ip[0]
 
 
 def mirror_stream(output, bitrate, fps):
@@ -579,17 +606,20 @@ class Touchscreen:
 
 
 def serve_mirror():
-    """127.0.0.1:<port>, reached by the phone through `adb reverse`. One session at a time."""
+    """127.0.0.1:<port> (USB, through `adb reverse`) and, with `wireless`, the PC's Tailscale address.
+    Bound on all interfaces so Tailscale can come up later; any other local address is refused.
+    One session at a time: a new one (e.g. the phone switching back to USB) replaces the current one."""
     import hmac, socket
-    _o, port, _b, _f = mirror_conf(conf())
+    c0 = conf()
+    _o, port, _b, _f = mirror_conf(c0)
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    srv.bind(("127.0.0.1", port))
+    srv.bind(("0.0.0.0" if mirror_wireless(c0)[0] else "127.0.0.1", port))
     srv.listen(2)
     touch = [None]
     current = [None]
 
-    def session(conn):
+    def session(conn, wireless):
         child = None
         try:
             conn.settimeout(5)
@@ -599,7 +629,11 @@ def serve_mirror():
                 return
             conn.settimeout(None)
             conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            output, _p, bitrate, fps = mirror_conf(conf())
+            c = conf()
+            output, _p, bitrate, fps = mirror_conf(c)
+            if wireless:
+                _w, bitrate, fps = mirror_wireless(c)
+            print(f"mirror: {'Tailscale' if wireless else 'USB'} session, {bitrate} kbit/s, {fps} fps", file=sys.stderr, flush=True)
             child = subprocess.Popen([sys.executable, os.path.realpath(__file__), "_mirror-stream", output, str(bitrate), str(fps)],
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 
@@ -639,13 +673,19 @@ def serve_mirror():
 
     while True:
         conn, _a = srv.accept()
+        local = conn.getsockname()[0]
+        wireless = local != "127.0.0.1"
+        # Not USB: only the Tailscale address, and only while `wireless` is on.
+        if wireless and not (mirror_wireless(conf())[0] and local == tailscale_ip()):
+            conn.close()
+            continue
         if current[0]:
             try:
                 current[0].shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
         current[0] = conn
-        threading.Thread(target=session, args=(conn,), daemon=True).start()
+        threading.Thread(target=session, args=(conn, wireless), daemon=True).start()
 
 
 def adb_reverse_loop():

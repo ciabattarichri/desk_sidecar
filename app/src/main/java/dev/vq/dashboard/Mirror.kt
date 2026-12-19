@@ -1,7 +1,8 @@
 package dev.vq.dashboard
 
-// "Screen" tab: a PC monitor (niri output) streamed by phonedash as H.264 over USB (`adb reverse`), decoded
-// in hardware into a SurfaceView. Touches go back to the PC as a virtual touchscreen (they don't move the
+// "Screen" tab: a PC monitor (niri output) streamed by phonedash as H.264 over USB (`adb reverse`) or, without
+// the cable, over Tailscale (the PC's address comes with the config); USB is preferred: while on Tailscale the
+// phone keeps trying USB and switches as soon as the cable is back. Decoded in hardware into a TextureView. Touches go back to the PC as a virtual touchscreen (they don't move the
 // mouse). Streams only while a view is on screen: the surface's lifetime is the connection's lifetime.
 
 import android.media.MediaCodec
@@ -61,6 +62,8 @@ object Mirror {
     /** Decoder: lives with the surface; the connection outlives it for a few seconds (tab <-> full screen). */
     private var codec: MediaCodec? = null
     @Volatile private var needKey = true
+    /** A USB connection found while streaming over Tailscale: [loop] switches to it. */
+    @Volatile private var usbReady: Socket? = null
     private var lastSize: Pair<Int, Int>? = null
 
     @Synchronized
@@ -109,32 +112,68 @@ object Mirror {
         sender.execute { runCatching { o.write((j.toString() + "\n").toByteArray()); o.flush() } }
     }
 
+    private fun connectTo(host: String, timeoutMs: Int): Socket? {
+        val s = Socket()
+        return try {
+            s.connect(InetSocketAddress(host, PORT), timeoutMs); s.tcpNoDelay = true; s
+        } catch (e: Exception) {
+            runCatching { s.close() }; null
+        }
+    }
+
+    /** USB first (adb reverse: refused at once without the cable), then the PC's Tailscale address. */
+    private fun connect(): Pair<Socket, Boolean>? {
+        usbReady?.let { usbReady = null; return it to false }
+        connectTo("127.0.0.1", 1_000)?.let { return it to false }
+        val host = Remote.config.value.mirrorHost.takeIf { it.isNotBlank() } ?: return null
+        return connectTo(host, 4_000)?.let { it to true }
+    }
+
+    /** While on Tailscale: every few seconds try USB; once it answers, hand it to [loop] and drop Tailscale. */
+    private fun watchUsb(wifi: Socket) = Thread({
+        while (!wifi.isClosed) {
+            try { Thread.sleep(4_000) } catch (e: InterruptedException) { return@Thread }
+            if (wifi.isClosed) return@Thread
+            val usb = connectTo("127.0.0.1", 1_000) ?: continue
+            usbReady = usb
+            runCatching { wifi.close() }
+            return@Thread
+        }
+    }, "mirror-usb").apply { isDaemon = true; start() }
+
     private fun loop() {
         while (synchronized(this) { surface != null }) {
             var started = false
+            var watcher: Thread? = null
             try {
-                Socket().use { s ->
-                    s.connect(InetSocketAddress("127.0.0.1", PORT), 2_000)
-                    s.tcpNoDelay = true
+                val (s, wireless) = connect() ?: throw ConnectException()
+                s.use {
                     socket = s
                     out = s.getOutputStream()
                     started = true
-                    if (status.value != null) status.value = tr("Collegamento al PC…", "Connecting to the PC…")
+                    if (status.value != null) status.value =
+                        if (wireless) tr("Collegamento al PC (Tailscale)…", "Connecting to the PC (Tailscale)…")
+                        else tr("Collegamento al PC…", "Connecting to the PC…")
                     send(JSONObject().put("token", Remote.token))
                     needKey = true
+                    if (wireless) watcher = watchUsb(s)
                     stream(DataInputStream(BufferedInputStream(s.getInputStream(), 1 shl 16)))
                 }
             } catch (e: Exception) {
                 // Closed by us (view gone): no error, no wait.
                 if (synchronized(this) { surface == null }) break
                 if (!started) {
-                    status.value = tr("Collega il telefono al PC con il cavo USB (phonedash attivo)", "Connect the phone to the PC over USB (phonedash running)")
+                    status.value = if (Remote.config.value.mirrorHost.isBlank())
+                        tr("Collega il telefono al PC con il cavo USB (phonedash attivo)", "Connect the phone to the PC over USB (phonedash running)")
+                    else tr("PC non raggiungibile: cavo USB o Tailscale (phonedash attivo)", "PC unreachable: USB cable or Tailscale (phonedash running)")
                     Thread.sleep(2_000)
-                } else Thread.sleep(300)
+                } else if (usbReady == null) Thread.sleep(300)
             } finally {
+                watcher?.interrupt()
                 out = null; socket = null
             }
         }
+        usbReady?.let { runCatching { it.close() } }; usbReady = null
         status.value = tr("Collegamento al PC…", "Connecting to the PC…")
     }
 
